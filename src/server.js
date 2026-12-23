@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { loadEnvFile } from 'node:process';
 import { pathToFileURL } from 'node:url';
+import { createChat } from './chat.js';
 import { createTimerStore, TimerError } from './timers.js';
 
 const assets = new Map([
@@ -88,6 +89,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   const host = '127.0.0.1';
   const port = 3000;
-  // Plug your chat handler in here: createTimerServer({ chat: yourHandler }).
-  createTimerServer().listen(port, host, () => console.log(`Timer Workbench: http://${host}:${port}`));
+  const { OPENROUTER_API_KEY: apiKey, OPENROUTER_MODEL: model } = process.env;
+  const chat = apiKey && model ? createChat({ apiKey, model }) : undefined;
+  createTimerServer({ chat }).listen(port, host, () =>
+    console.log(`Timer Workbench: http://${host}:${port} (chat: ${chat ? model : 'not configured'})`));
 }

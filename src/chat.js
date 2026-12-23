@@ -1,0 +1,73 @@
+import { TimerError } from './timers.js';
+
+const SYSTEM = `You operate named countdown timers using the tools provided.
+Convert durations to whole seconds (ten minutes = 600). If the user gives no name, pick a short descriptive one and mention it.
+Report only what the tool results show. If a tool returns an error, say what went wrong and that nothing changed.`;
+
+const tools = {
+  start_timer: {
+    description: 'Start a new named countdown timer.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Unique timer name, e.g. "Pasta".' },
+        durationSeconds: { type: 'integer', minimum: 1, description: 'Duration in whole seconds.' },
+      },
+      required: ['name', 'durationSeconds'],
+      additionalProperties: false,
+    },
+    run: (store, args) => store.start(args),
+  },
+};
+
+const toolDefs = Object.entries(tools).map(([name, { description, parameters }]) =>
+  ({ type: 'function', function: { name, description, parameters } }));
+const MAX_ROUNDS = 5;
+
+function runTool(store, call) {
+  const tool = tools[call.function?.name];
+  if (!tool) return { error: { code: 'UNKNOWN_TOOL', message: `No tool named ${call.function?.name}.` } };
+  let args;
+  try {
+    args = JSON.parse(call.function.arguments || '{}');
+  } catch {
+    return { error: { code: 'INVALID_JSON', message: 'Tool arguments must be valid JSON.' } };
+  }
+  try {
+    return tool.run(store, args);
+  } catch (error) {
+    if (error instanceof TimerError) return { error: { code: error.code, message: error.message } };
+    throw error;
+  }
+}
+
+export function createChat({ apiKey, model, fetch = globalThis.fetch }) {
+  async function complete(messages) {
+    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, messages, tools: toolDefs }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(`Model request failed (${response.status}): ${body?.error?.message ?? 'no details'}`);
+    const message = body?.choices?.[0]?.message;
+    if (!message) throw new Error('Model returned no message.');
+    return message;
+  }
+
+  return async function chat({ messages, store }) {
+    const history = [{ role: 'system', content: SYSTEM }, ...messages];
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const message = await complete(history);
+      if (!message.tool_calls?.length) return message.content?.trim() || 'The model returned an empty reply.';
+      history.push(message);
+      for (const call of message.tool_calls) {
+        const result = runTool(store, call);
+        console.log(`[tool] ${call.function?.name} ${call.function?.arguments} -> ${JSON.stringify(result)}`);
+        history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
+      }
+    }
+    return 'Stopped after too many tool steps without a final answer.';
+  };
+}
