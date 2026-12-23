@@ -42,3 +42,31 @@ test('invalid input comes back to the model as an error and changes nothing', as
   assert.deepEqual(store.list(), []);
   assert.equal(JSON.parse(requests[1].messages.at(-1).content).error.code, 'INVALID_INPUT');
 });
+
+test('list then pause acts on the live store', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const store = createTimerStore();
+  store.start({ name: 'Long', durationSeconds: 600 });
+  const short = store.start({ name: 'Short', durationSeconds: 60 });
+  const { fetch, requests } = fakeModel([
+    call('list_timers', {}),
+    call('pause_timer', { id: short.id }),
+    { role: 'assistant', content: 'Paused Short.' },
+  ]);
+  await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('pause the shorter one'), store });
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).length, 2);
+  assert.deepEqual(store.list().map(({ name, status }) => [name, status]), [['Long', 'running'], ['Short', 'paused']]);
+});
+
+test('cancelling an unknown timer returns TIMER_NOT_FOUND and keeps the others', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const store = createTimerStore();
+  store.start({ name: 'Tea', durationSeconds: 60 });
+  const { fetch, requests } = fakeModel([
+    call('cancel_timer', { id: 'made-up-id' }),
+    { role: 'assistant', content: 'There is no coffee timer.' },
+  ]);
+  await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('cancel the coffee timer'), store });
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).error.code, 'TIMER_NOT_FOUND');
+  assert.equal(store.list().length, 1);
+});
