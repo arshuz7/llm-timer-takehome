@@ -37,9 +37,10 @@ All of it is in `src/chat.js`, wired in `src/server.js`.
 
 ### See what ran
 
-The terminal prints every tool call and a summary per message:
+For each chat message, the terminal prints the message, every tool call, and then a summary:
 
 ```
+[chat] "Start a tea timer for three minutes"
 [tool] list_timers (auto) {} -> []
 [tool] start_timer {"name":"Tea","durationSeconds":180} -> {"id":"…","name":"Tea","remainingSeconds":180,"status":"running"}
 [chat] ok · 2 model calls · 1912 tokens · 5.5s

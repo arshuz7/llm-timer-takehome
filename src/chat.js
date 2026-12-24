@@ -135,6 +135,7 @@ export function createChat({ apiKey, model, fetch = globalThis.fetch, auditFile 
       ts: new Date().toISOString(), id: randomUUID(), promptVersion: PROMPT_VERSION, model,
       prompt: messages.at(-1).content, calls: [], tools: [],
     };
+    console.log(`[chat] ${JSON.stringify(record.prompt)}`);
     // Every exit writes exactly one record, once the request is over (nothing is updated later).
     const finish = async (status, reply, error = null) => {
       const { calls } = record;
