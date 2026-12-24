@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { createChat } from '../src/chat.js';
 import { createTimerStore } from '../src/timers.js';
 
@@ -98,8 +102,55 @@ test('a model failure mid-request reports the changes made before it', async (t)
 });
 
 test('a model failure before any tool runs says nothing changed', async (t) => {
+  t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'error', () => {});
   const fetch = async () => { throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); };
   const reply = await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('hi'), store: createTimerStore() });
   assert.equal(reply, 'The model is unavailable right now (timed out). Nothing was changed.');
+});
+
+async function auditLines(t, run) {
+  const dir = await mkdtemp(join(tmpdir(), 'timer-audit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const auditFile = pathToFileURL(join(dir, 'logs', 'audit.jsonl'));
+  await run(auditFile);
+  return (await readFile(auditFile, 'utf8')).trim().split('\n');
+}
+const withUsage = (message, usage) => new Response(JSON.stringify({ choices: [{ message }], usage }));
+
+test('each request appends one audit record with tools, tokens, cost and timing, and no key', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const responses = [
+    withUsage(call('list_timers', {}), { prompt_tokens: 100, completion_tokens: 10, cost: 0.001,
+      completion_tokens_details: { reasoning_tokens: 4 } }),
+    withUsage({ role: 'assistant', content: 'You have no timers.' }, { prompt_tokens: 120, completion_tokens: 5, cost: 0.002 }),
+  ];
+  const lines = await auditLines(t, (auditFile) =>
+    createChat({ apiKey: 'secret-key', model: 'm', fetch: async () => responses.shift(), auditFile })(
+      { messages: ask('what timers do I have?'), store: createTimerStore() }));
+  assert.equal(lines.length, 1);
+  assert.ok(!lines[0].includes('secret-key'));
+  const record = JSON.parse(lines[0]);
+  assert.equal(record.status, 'ok');
+  assert.equal(record.prompt, 'what timers do I have?');
+  assert.equal(record.reply, 'You have no timers.');
+  assert.equal(typeof record.promptVersion, 'number');
+  assert.deepEqual(record.tools.map(({ name, args, result }) => ({ name, args, result })), [{ name: 'list_timers', args: {}, result: [] }]);
+  assert.equal(record.calls.length, 2);
+  assert.deepEqual({ ...record.totals, cost: Number(record.totals.cost.toFixed(6)) },
+    { tokensIn: 220, tokensOut: 15, reasoningTokens: 4, cost: 0.003 });
+  assert.equal(typeof record.latencyMs, 'number');
+});
+
+test('a failed request is audited with status error and the cause', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const fetch = async () => new Response(JSON.stringify({ error: { message: 'Rate limit exceeded' } }), { status: 429 });
+  const [line] = await auditLines(t, (auditFile) =>
+    createChat({ apiKey: 'k', model: 'm', fetch, auditFile })({ messages: ask('hi'), store: createTimerStore() }));
+  const record = JSON.parse(line);
+  assert.equal(record.status, 'error');
+  assert.match(record.error, /429/);
+  assert.equal(record.calls[0].status, 'error');
+  assert.equal(record.totals.cost, null);
 });

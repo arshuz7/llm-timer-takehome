@@ -90,7 +90,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const host = '127.0.0.1';
   const port = 3000;
   const { OPENROUTER_API_KEY: apiKey, OPENROUTER_MODEL: model } = process.env;
-  const chat = apiKey && model ? createChat({ apiKey, model }) : undefined;
+  const auditFile = new URL('../logs/audit.jsonl', import.meta.url);
+  const chat = apiKey && model ? createChat({ apiKey, model, auditFile }) : undefined;
   createTimerServer({ chat }).listen(port, host, () =>
     console.log(`Timer Workbench: http://${host}:${port} (chat: ${chat ? model : 'not configured'})`));
 }
