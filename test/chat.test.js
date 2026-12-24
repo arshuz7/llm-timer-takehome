@@ -35,6 +35,18 @@ test('start_timer runs on the shared store and the model sees the result', async
   assert.equal(JSON.parse(requests[1].messages.at(-1).content).name, 'Pasta');
 });
 
+test('the first request already carries the current timers, so the model needs no list_timers trip', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const store = createTimerStore();
+  store.start({ name: 'Tea', durationSeconds: 180 });
+  const { fetch, requests } = fakeModel([{ role: 'assistant', content: 'Tea is running.' }]);
+  await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('what timers do I have?'), store });
+  const [snapshotCall, snapshotResult] = requests[0].messages.slice(-2);
+  assert.equal(snapshotCall.tool_calls[0].function.name, 'list_timers');
+  assert.equal(snapshotResult.tool_call_id, snapshotCall.tool_calls[0].id);
+  assert.deepEqual(JSON.parse(snapshotResult.content).map(({ name }) => name), ['Tea']);
+});
+
 test('invalid input comes back to the model as an error and changes nothing', async (t) => {
   t.mock.method(console, 'log', () => {});
   const store = createTimerStore();
@@ -135,7 +147,10 @@ test('each request appends one audit record with tools, tokens, cost and timing,
   assert.equal(record.prompt, 'what timers do I have?');
   assert.equal(record.reply, 'You have no timers.');
   assert.equal(typeof record.promptVersion, 'number');
-  assert.deepEqual(record.tools.map(({ name, args, result }) => ({ name, args, result })), [{ name: 'list_timers', args: {}, result: [] }]);
+  assert.deepEqual(record.tools.map(({ name, args, result, auto }) => ({ name, args, result, auto })), [
+    { name: 'list_timers', args: {}, result: [], auto: true },
+    { name: 'list_timers', args: {}, result: [], auto: undefined },
+  ]);
   assert.equal(record.calls.length, 2);
   assert.deepEqual({ ...record.totals, cost: Number(record.totals.cost.toFixed(6)) },
     { tokensIn: 220, tokensOut: 15, reasoningTokens: 4, cost: 0.003 });
