@@ -70,3 +70,36 @@ test('cancelling an unknown timer returns TIMER_NOT_FOUND and keeps the others',
   assert.equal(JSON.parse(requests[1].messages.at(-1).content).error.code, 'TIMER_NOT_FOUND');
   assert.equal(store.list().length, 1);
 });
+
+test('hitting the round limit reports what was already done', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const store = createTimerStore();
+  let n = 0; // a model that never stops calling tools
+  const fetch = async () => new Response(JSON.stringify({
+    choices: [{ message: call('start_timer', { name: `T${n++}`, durationSeconds: 60 }) }],
+  }));
+  const reply = await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('start lots'), store });
+  assert.equal(store.list().length, 20);
+  assert.match(reply, /^I stopped after 20 steps without finishing\. Done so far: started T0, started T1, .*started T19\.$/);
+});
+
+test('a model failure mid-request reports the changes made before it', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const store = createTimerStore();
+  const tea = store.start({ name: 'Tea', durationSeconds: 60 });
+  const responses = [
+    new Response(JSON.stringify({ choices: [{ message: call('cancel_timer', { id: tea.id }) }] })),
+    new Response(JSON.stringify({ error: { message: 'Rate limit exceeded' } }), { status: 429 }),
+  ];
+  const reply = await createChat({ apiKey: 'k', model: 'm', fetch: async () => responses.shift() })({ messages: ask('cancel all'), store });
+  assert.equal(reply, 'The model is unavailable right now (rate limited). Done so far: cancelled Tea.');
+  assert.deepEqual(store.list(), []);
+});
+
+test('a model failure before any tool runs says nothing changed', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const fetch = async () => { throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); };
+  const reply = await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('hi'), store: createTimerStore() });
+  assert.equal(reply, 'The model is unavailable right now (timed out). Nothing was changed.');
+});

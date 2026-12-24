@@ -43,13 +43,19 @@ const tools = {
   cancel_timer: {
     description: 'Cancel (delete) a timer by ID.',
     parameters: idParam,
-    run: (store, args) => store.cancel({ id: args?.id }),
+    run: (store, args) => {
+      // store.cancel returns only the id; keep the name so replies and summaries can mention it.
+      const name = store.list().find((timer) => timer.id === args?.id)?.name;
+      return { ...store.cancel({ id: args?.id }), name };
+    },
   },
 };
 
 const toolDefs = Object.entries(tools).map(([name, { description, parameters }]) =>
   ({ type: 'function', function: { name, description, parameters } }));
-const MAX_ROUNDS = 5;
+const MAX_ROUNDS = 20;
+const verbs = { start_timer: 'started', pause_timer: 'paused', cancel_timer: 'cancelled' };
+const summary = (done) => (done.length ? `Done so far: ${done.join(', ')}.` : 'Nothing was changed.');
 
 function runTool(store, call) {
   const tool = tools[call.function?.name];
@@ -77,7 +83,10 @@ export function createChat({ apiKey, model, fetch = globalThis.fetch }) {
       signal: AbortSignal.timeout(30_000),
     });
     const body = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(`Model request failed (${response.status}): ${body?.error?.message ?? 'no details'}`);
+    if (!response.ok) {
+      const error = new Error(`Model request failed (${response.status}): ${body?.error?.message ?? 'no details'}`);
+      throw Object.assign(error, { status: response.status });
+    }
     const message = body?.choices?.[0]?.message;
     if (!message) throw new Error('Model returned no message.');
     return message;
@@ -85,16 +94,25 @@ export function createChat({ apiKey, model, fetch = globalThis.fetch }) {
 
   return async function chat({ messages, store }) {
     const history = [{ role: 'system', content: SYSTEM }, ...messages];
+    const done = []; // successful state changes, so any early exit can still report what changed
     for (let round = 0; round < MAX_ROUNDS; round++) {
-      const message = await complete(history);
-      if (!message.tool_calls?.length) return message.content?.trim() || 'The model returned an empty reply.';
+      let message;
+      try {
+        message = await complete(history);
+      } catch (error) {
+        console.error(error);
+        const reason = error.status === 429 ? 'rate limited' : error.name === 'TimeoutError' ? 'timed out' : 'request failed';
+        return `The model is unavailable right now (${reason}). ${summary(done)}`;
+      }
+      if (!message.tool_calls?.length) return message.content?.trim() || `The model returned an empty reply. ${summary(done)}`;
       history.push(message);
       for (const call of message.tool_calls) {
         const result = runTool(store, call);
         console.log(`[tool] ${call.function?.name} ${call.function?.arguments} -> ${JSON.stringify(result)}`);
+        if (verbs[call.function?.name] && !result.error) done.push(`${verbs[call.function.name]} ${result.name}`);
         history.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(result) });
       }
     }
-    return 'Stopped after too many tool steps without a final answer.';
+    return `I stopped after ${MAX_ROUNDS} steps without finishing. ${summary(done)}`;
   };
 }
