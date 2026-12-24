@@ -47,6 +47,40 @@ test('the first request already carries the current timers, so the model needs n
   assert.deepEqual(JSON.parse(snapshotResult.content).map(({ name }) => name), ['Tea']);
 });
 
+test('several tool calls in one model response all run, in order, in a single trip', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const store = createTimerStore();
+  const tea = store.start({ name: 'Tea', durationSeconds: 180 });
+  const { fetch, requests } = fakeModel([
+    { role: 'assistant', content: null, tool_calls: [
+      { id: 'a', type: 'function', function: { name: 'start_timer', arguments: '{"name":"Rice","durationSeconds":900}' } },
+      { id: 'b', type: 'function', function: { name: 'cancel_timer', arguments: JSON.stringify({ id: tea.id }) } },
+    ] },
+    { role: 'assistant', content: 'Started Rice and cancelled Tea.' },
+  ]);
+  await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('start rice 15 min and cancel tea'), store });
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1].messages.slice(-2).map((m) => m.tool_call_id), ['a', 'b']);
+  assert.deepEqual(store.list().map(({ name }) => name), ['Rice']);
+});
+
+test('an unknown tool or broken JSON arguments come back to the model as errors and change nothing', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const store = createTimerStore();
+  store.start({ name: 'Tea', durationSeconds: 180 });
+  const { fetch, requests } = fakeModel([
+    { role: 'assistant', content: null, tool_calls: [
+      { id: 'a', type: 'function', function: { name: 'delete_everything', arguments: '{}' } },
+      { id: 'b', type: 'function', function: { name: 'start_timer', arguments: '{"name": "Rice", durationSec' } },
+    ] },
+    { role: 'assistant', content: 'Something went wrong; nothing changed.' },
+  ]);
+  await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('wipe it all and start rice'), store });
+  const results = requests[1].messages.slice(-2).map((m) => JSON.parse(m.content).error.code);
+  assert.deepEqual(results, ['UNKNOWN_TOOL', 'INVALID_JSON']);
+  assert.deepEqual(store.list().map(({ name }) => name), ['Tea']);
+});
+
 test('invalid input comes back to the model as an error and changes nothing', async (t) => {
   t.mock.method(console, 'log', () => {});
   const store = createTimerStore();
