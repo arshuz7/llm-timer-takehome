@@ -54,6 +54,10 @@ jq -c '.id as $id | .tools[] | {id: $id, name, args, result}' logs/audit.jsonl  
 jq -c 'select(.status != "ok") | {ts, status, error}' logs/audit.jsonl  # failures only
 ```
 
+### Testing
+
+`npm test` runs 21 tests and needs no key or network. The 12 chat tests use a fake model and cover tool calls, store errors, batching, the round limit, the rate-limit and timeout replies, and the contents of the audit log. The real model's behaviour was checked by hand on 14 scenarios: ambiguous requests, missing timers, negative durations, duplicate names, a prompt injection in a timer name, chained timers and "cancel all".
+
 ### Credentials
 
 The API key is read from the environment on the server only. It is never sent to the browser and never written to the terminal or the audit log; a test checks that the log doesn't contain it. `.env` is gitignored.

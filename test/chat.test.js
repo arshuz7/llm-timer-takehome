@@ -72,12 +72,13 @@ test('an unknown tool or broken JSON arguments come back to the model as errors 
     { role: 'assistant', content: null, tool_calls: [
       { id: 'a', type: 'function', function: { name: 'delete_everything', arguments: '{}' } },
       { id: 'b', type: 'function', function: { name: 'start_timer', arguments: '{"name": "Rice", durationSec' } },
+      { id: 'c', type: 'function', function: { name: 'constructor', arguments: '{}' } },
     ] },
     { role: 'assistant', content: 'Something went wrong; nothing changed.' },
   ]);
   await createChat({ apiKey: 'k', model: 'm', fetch })({ messages: ask('wipe it all and start rice'), store });
-  const results = requests[1].messages.slice(-2).map((m) => JSON.parse(m.content).error.code);
-  assert.deepEqual(results, ['UNKNOWN_TOOL', 'INVALID_JSON']);
+  const results = requests[1].messages.slice(-3).map((m) => JSON.parse(m.content).error.code);
+  assert.deepEqual(results, ['UNKNOWN_TOOL', 'INVALID_JSON', 'UNKNOWN_TOOL']);
   assert.deepEqual(store.list().map(({ name }) => name), ['Tea']);
 });
 

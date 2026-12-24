@@ -64,7 +64,8 @@ const summary = (done) => (done.length ? `Done so far: ${done.join(', ')}.` : 'N
 const sum = (calls, key) => calls.reduce((total, call) => total + call[key], 0);
 
 function runTool(store, call) {
-  const tool = tools[call.function?.name];
+  // hasOwn: names like "constructor" would otherwise find Object.prototype members and crash.
+  const tool = Object.hasOwn(tools, call.function?.name ?? '') ? tools[call.function.name] : undefined;
   const raw = call.function?.arguments || '{}';
   if (!tool) return { args: raw, result: { error: { code: 'UNKNOWN_TOOL', message: `No tool named ${call.function?.name}.` } } };
   let args;
